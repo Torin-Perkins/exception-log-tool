@@ -64,7 +64,7 @@ async function main() {
     for (const club of await cr.clubs()) {
       const list = await cr.unlogged(club);
       sessions.push(...list.filter((s) => inPeriod(sessionDay(s))));
-      if (list.missing) gaps.push(`${shortClub(club.name)}: ${list.missing} unlogged bookings (any date) belong to staff not on the club's list, so they couldn't be read; any in this pay period show up above as a payroll report mismatch`);
+      if (list.missing) gaps.push(`${shortClub(club.name)} ${list.missing}`);
     }
     log(`unlogged bookings in the period: ${sessions.length}`);
 
@@ -109,16 +109,22 @@ async function main() {
       if (!byTrainer.has(k)) byTrainer.set(k, []);
       byTrainer.get(k).push(s);
     }
-    const reportFor = (name, club) => diff.find((r) => nameScore(name, `${r.first} ${r.last}`) >= 0.9 && r.location === club);
-    const needs = [...gaps];
+    // The report lists a trainer under their home club, which isn't always where the sessions were booked,
+    // so trainers are compared by name across all clubs.
+    const reportFor = (name) => {
+      const rows = diff.filter((r) => nameScore(name, `${r.first} ${r.last}`) >= 0.9);
+      return rows.length ? { unlogged: rows.reduce((a, r) => a + r.unlogged, 0) } : null;
+    };
+    const listCount = (name) => [...byTrainer.entries()].filter(([k]) => nameScore(k.split("|")[0], name) >= 0.9).reduce((a, [, l]) => a + l.length, 0);
+    const needs = gaps.length ? [`Unlogged bookings (any date) of staff no longer on the club's staff list couldn't be read at ${gaps.length} clubs (${gaps.join(", ")}); any in this pay period are in the payroll report mismatches above.`] : [];
     const texts = [];
     const loggedOff = [];
     const order = [...byTrainer.entries()].sort(([a], [b]) => shortClub(a.split("|")[1]).localeCompare(shortClub(b.split("|")[1])) || a.localeCompare(b));
     for (const [k, list] of order) {
       const [trainer, club] = k.split("|");
       list.sort((a, b) => sessionDay(a).localeCompare(sessionDay(b)) || (parse12(a.start) - parse12(b.start)));
-      const rep = reportFor(trainer, club);
-      if (rep && rep.unlogged !== list.length) needs.push(`${trainer} (${shortClub(club)}): payroll report shows ${rep.unlogged} unlogged, found ${list.length} ${TYPES.source.replace(/[\^$]/g, "")} bookings`);
+      const rep = reportFor(trainer);
+      if (rep && rep.unlogged !== listCount(trainer) && !needs.some((n) => n.startsWith(`${trainer} `))) needs.push(`${trainer} (${shortClub(club)}): payroll report shows ${rep.unlogged} unlogged, found ${listCount(trainer)} ${TYPES.source.replace(/[\^$]/g, "")} bookings`);
       if (list.length < LOGOFF_UNDER && (!rep || rep.unlogged < LOGOFF_UNDER)) {
         for (const s of list) {
           if (!LIVE) { loggedOff.push({ ...s, result: "would log Show \"tf\"" }); continue; }
@@ -131,7 +137,7 @@ async function main() {
       texts.push({ trainer, club: shortClub(club), sessions: list });
     }
     for (const r of diff) {
-      if (r.unlogged > 0 && ![...byTrainer.keys()].some((k) => nameScore(k.split("|")[0], `${r.first} ${r.last}`) >= 0.9 && k.split("|")[1] === r.location)) {
+      if (r.unlogged > 0 && !listCount(`${r.first} ${r.last}`)) {
         needs.unshift(`${r.first} ${r.last} (${shortClub(r.location)}): payroll report shows ${r.unlogged} unlogged, but none are ${TYPES.source.replace(/[\^$]/g, "")} bookings on the club's Log Sessions list`);
       }
     }
