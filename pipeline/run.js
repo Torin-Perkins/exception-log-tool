@@ -125,7 +125,7 @@ async function main() {
       list.sort((a, b) => sessionDay(a).localeCompare(sessionDay(b)) || (parse12(a.start) - parse12(b.start)));
       const rep = reportFor(trainer);
       if (rep && rep.unlogged !== listCount(trainer) && !needs.some((n) => n.startsWith(`${trainer} `))) needs.push(`${trainer} (${shortClub(club)}): payroll report shows ${rep.unlogged} unlogged, found ${listCount(trainer)} ${TYPES.source.replace(/[\^$]/g, "")} bookings`);
-      if (list.length < LOGOFF_UNDER && (!rep || rep.unlogged < LOGOFF_UNDER)) {
+      if (listCount(trainer) < LOGOFF_UNDER && (!rep || rep.unlogged < LOGOFF_UNDER)) { // counted across all their clubs
         for (const s of list) {
           if (!LIVE) { loggedOff.push({ ...s, result: "would log Show \"tf\"" }); continue; }
           const r = await cr.logBooking(s, 5, "tf");
