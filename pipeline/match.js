@@ -17,6 +17,8 @@ function exceptionCode(text) {
     /no[\s-]*show/.test(t) && "ns",
     /late\s*cancel/.test(t) && "lc",
   ].filter(Boolean);
+  // "Computer down, Trainer Forgot" is a Show either way, and the trainer says they forgot: tf.
+  if (hits.length === 2 && hits.includes("tf") && hits.includes("cd")) return "tf";
   return hits.length === 1 ? hits[0] : null; // none or several ("No show, Late Cancel"): a person decides
 }
 
