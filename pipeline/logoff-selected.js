@@ -71,7 +71,7 @@ const key = (n) => String(n).trim().toLowerCase().replace(/\s+/g, " ");
     }
     const trainers = new Set(rest.map((s) => key(s.trainer)));
     const loggedTrainers = new Set(toLog.map((s) => key(s.trainer)));
-    let md = `# ${BRAND === "GRIP" ? "GRIP" : BRAND} Unlogged Sessions ${PERIOD_NAME}\n\n`;
+    let md = `# ${BRAND === "GRIP" ? "GRIP" : BRAND.charAt(0) + BRAND.slice(1).toLowerCase()} Unlogged Sessions ${PERIOD_NAME}\n\n`;
     md += `One text message per trainer, ready to copy. Source: each club's Log Sessions list, personal training bookings ${FROM} to ${TO}. `;
     md += `Trainers with fewer than ${UNDER} unlogged sessions across all clubs${CLUBS ? `, and every session at ${args.clubs}` : ""}, were logged off (${loggedTrainers.size} trainers, ${done.filter((d) => d.ok).length} sessions) and are not below; ${trainers.size} trainers remain.\n`;
     for (const [, list] of [...groups].sort((a, b) => shortClub(a[1][0].club).localeCompare(shortClub(b[1][0].club)))) {
