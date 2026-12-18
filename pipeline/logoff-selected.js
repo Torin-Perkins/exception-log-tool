@@ -6,7 +6,8 @@
 // A booking named in --overrides is logged with that code even if its trainer would otherwise get a text.
 //
 //   node pipeline/logoff-selected.js --brand GRIP --period 2026-12-01:2026-12-15 --under 10 [--clubs hillsboro]
-//        [--overrides file.json] [--sender Torin] [--live]
+//        [--overrides file.json] [--trainers regex] [--scan club-regex] [--tag name] [--sender Torin] [--live]
+// --trainers logs every booking of the matching trainers; --scan reads only the matching clubs; --tag names the output folder.
 //
 // Without --live it only lists what it would log. Results go to pipeline/out/<BRAND>-selected-<from>_<to>/.
 const fs = require("fs");
@@ -27,10 +28,12 @@ if (!BRAND || !FROM || !TO) {
 const UNDER = +(args.under || 3);
 const CLUBS = args.clubs ? new RegExp(args.clubs, "i") : null;
 const TYPES = new RegExp(args.types || "^personal training", "i");
+const TRAINERS = args.trainers ? new RegExp(args.trainers, "i") : null;
+const SCAN = args.scan ? new RegExp(args.scan, "i") : null;
 const OVERRIDES = args.overrides ? JSON.parse(fs.readFileSync(args.overrides, "utf8")) : {};
 const SENDER = args.sender || "Torin";
 const LIVE = args.live === true;
-const OUT = path.join(__dirname, "out", `${BRAND}-selected-${FROM}_${TO}`);
+const OUT = path.join(__dirname, "out", `${BRAND}-selected-${FROM}_${TO}${args.tag ? `-${args.tag}` : ""}`);
 fs.mkdirSync(OUT, { recursive: true });
 
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -44,13 +47,13 @@ const key = (n) => String(n).trim().toLowerCase().replace(/\s+/g, " ");
   const cr = await new ClubReady(BRAND).login();
   const sessions = [];
   try {
-    for (const club of await cr.clubs()) {
+    for (const club of (await cr.clubs()).filter((c) => !SCAN || SCAN.test(c.name))) {
       const list = await cr.unlogged(club);
       sessions.push(...list.filter((s) => { const d = sessionDay(s); return d >= FROM && d <= TO && TYPES.test(s.type); }));
     }
     const count = new Map();
     for (const s of sessions) count.set(key(s.trainer), (count.get(key(s.trainer)) || 0) + 1);
-    const toLog = sessions.filter((s) => count.get(key(s.trainer)) < UNDER || (CLUBS && CLUBS.test(shortClub(s.club))) || OVERRIDES[s.bid]);
+    const toLog = sessions.filter((s) => count.get(key(s.trainer)) < UNDER || (CLUBS && CLUBS.test(shortClub(s.club))) || (TRAINERS && TRAINERS.test(s.trainer)) || OVERRIDES[s.bid]);
     const rest = sessions.filter((s) => !toLog.includes(s));
 
     fs.writeFileSync(path.join(OUT, "texted.json"), JSON.stringify(rest, null, 1));
