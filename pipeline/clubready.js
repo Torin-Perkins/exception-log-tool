@@ -134,6 +134,25 @@ class ClubReady {
     return { ok, reason: ok ? "" : `ClubReady did not log it: ${decode(res).slice(0, 200)}` };
   }
 
+  /** Changes the status of a booking that is already logged (ClubReady lets staff change it later) and
+   *  checks the dialog shows the new status afterwards. */
+  async relogBooking(session, status, note) {
+    if (![5, 6].includes(status)) throw new Error(`bad status ${status}`);
+    await this.openClub(session.clubId);
+    const dlg = await this.get(`/common/scheduling/ajax_logthebooking.asp?bid=${session.bid}`);
+    if (/has not yet been logged/i.test(dlg)) return this.logBooking(session, status, note);
+    const subject = (dlg.match(/id="subject"[\s\S]*?value="([^"]*)"/) || [])[1] || `Booking #${session.bid} Note`;
+    const res = await this.post("/common/scheduling/ajax_dologbooking.asp", {
+      newstatus: String(status), thenote: note, classify: "2", subject, bid: String(session.bid),
+      makeinv: "1", invoiceprice: "", gopos: "0", r: String(Math.floor(Math.random() * 999999)),
+    });
+    const check = await this.get(`/common/scheduling/ajax_logthebooking.asp?bid=${session.bid}`);
+    const text = check.replace(/<script[\s\S]*?<\/script>/g, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    const shown = (text.match(/Booking #\d+\s+(NO SHOW|COMPLETED|SHOWED|SHOW)\b/i) || [])[1] || "";
+    const ok = status === 6 ? /no show/i.test(shown) : /^(completed|showed|show)$/i.test(shown);
+    return { ok, reason: ok ? "" : `status now "${shown}": ${decode(res).slice(0, 200)}` };
+  }
+
   /** Session Payroll summary (report 166) rows for all clubs, with or without unlogged sessions. */
   async sessionPayroll(from, to, includeNotLogged) {
     if (this.store != null) await this.login(); // reports run from the corporate area
