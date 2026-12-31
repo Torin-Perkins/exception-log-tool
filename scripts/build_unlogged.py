@@ -4,7 +4,8 @@ Google Docs (one text message per trainer, written for the exception logs).
 It reads the docs in the shared "Unlogged Sessions" Drive folder, plus any doc IDs listed in
 scripts/extra_docs.txt, through their public "Anyone with the link" views (no credentials). A doc
 that isn't shared that way is skipped with a warning. Each trainer's cell number comes from the
-ClubReady staff lists in the "Staff List" folder (newest list first, older ones fill gaps).
+ClubReady staff lists in the "Staff List" folder (newest list first, older ones fill gaps). Trainers the staff
+lists show as terminated are left out (listed under the doc's "Needs a look" instead).
 The output holds trainer names, clubs, trainer cell numbers and client names with session times,
 as plain data: anyone with the site's link can read it.
 
@@ -129,6 +130,34 @@ def load_staff():
     return staff
 
 
+def name_rank(s, n):
+    """3: same full name, 2: same first and last word, 1: same first word and last name inside, 0: no match."""
+    f, l = words(s["first"]), words(s["last"])
+    if not f or not l:
+        return 0
+    if f + l == n or "".join(f + l) == "".join(n):
+        return 3
+    if f[0] == n[0] and l[-1] == n[-1]:
+        return 2
+    if f[0] == n[0] and l[0] in n[1:]:
+        return 1
+    return 0
+
+
+def is_terminated(lists, name):
+    """True when the newest staff list that has the trainer shows them only as terminated (their closest name
+    matches are all terminated). Someone not on any list, or still on staff anywhere, is not."""
+    n = words(name)
+    if not n:
+        return False
+    for rows in lists:
+        ranked = [(name_rank(s, n), s) for s in rows]
+        best = max((r for r, _ in ranked), default=0)
+        if best:
+            return all(s["terminated"] for r, s in ranked if r == best)
+    return False
+
+
 def find_phone(lists, name, club):
     """The trainer's number from the newest staff list that has one. Matches full name first,
     then first + last name; prefers current staff at the doc's club. Never guesses between two
@@ -140,16 +169,8 @@ def find_phone(lists, name, club):
     for rows in lists:
         cands = []
         for s in rows:
-            f, l = words(s["first"]), words(s["last"])
-            if not f or not l or not s["phone"]:
-                continue
-            if f + l == n or "".join(f + l) == "".join(n):
-                rank = 3
-            elif f[0] == n[0] and l[-1] == n[-1]:
-                rank = 2
-            elif f[0] == n[0] and l[0] in n[1:]:
-                rank = 1
-            else:
+            rank = name_rank(s, n) if s["phone"] else 0
+            if not rank:
                 continue
             here = any(set(c) & set(words(s["club"])) for c in clubs)
             cands.append(((rank, not s["terminated"], here), s["phone"]))
@@ -271,8 +292,16 @@ def main():
         sys.exit("No unlogged session docs could be read")
     staff = load_staff()
     for d in docs:
+        lists = staff.get(d["brand"], [])
+        # Trainers who have left get no text: they're moved to the doc's "Needs a look" list.
+        gone = [t for t in d["trainers"] if is_terminated(lists, t["name"])]
+        d["trainers"] = [t for t in d["trainers"] if t not in gone]
+        d["needsLook"] = [f"{t['name']} ({t['club']}): terminated in ClubReady, so not texted ({t['sessions']} unlogged)"
+                          for t in gone] + d["needsLook"]
+        if gone:
+            print(f"{d['brand']} {d['period']}: left out {len(gone)} terminated trainers")
         for t in d["trainers"]:
-            t["phone"] = find_phone(staff.get(d["brand"], []), t["name"], t["club"])
+            t["phone"] = find_phone(lists, t["name"], t["club"])
         print(f"{d['brand']} {d['period']}: numbers for {sum(1 for t in d['trainers'] if t['phone'])} of {len(d['trainers'])} trainers")
     docs.sort(key=lambda d: (d["brand"], -d["sort"]))
     os.makedirs(out_dir, exist_ok=True)

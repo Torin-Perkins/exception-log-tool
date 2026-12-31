@@ -1,0 +1,7 @@
+{
+  "name": "usapt-exception-log",
+  "description": "Work the GRIP and Elevate PT exception logs in ClubReady: log each exception (tf, cd, ns, lc), color the sheet, compare session payroll, log off small cases and write the unlogged-session texts, leaving out terminated trainers.",
+  "version": "1.0.0",
+  "author": { "name": "USAPT" },
+  "keywords": ["clubready", "usapt", "exception log", "payroll", "unlogged sessions", "personal training"]
+}

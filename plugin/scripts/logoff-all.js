@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // Logs off every unlogged booking of one type in a pay period as Show with a note (default "tf").
 //
-//   node pipeline/logoff-all.js --brand GRIP --period 2026-11-16:2026-11-30 [--types "^personal training"] [--note tf] [--live]
+//   node logoff-all.js --brand GRIP --period 2026-11-16:2026-11-30 [--types "^personal training"] [--note tf] [--live]
 //
-// Without --live it only lists what it would log. Results go to pipeline/out/<Brand>-logoff-<from>_<to>.json.
+// Without --live it only lists what it would log. Results go to <out>/<Brand>-logoff-<from>_<to>.json (--out, or ./exception-logs).
 const fs = require("fs");
 const path = require("path");
-const { ClubReady } = require("./clubready");
+const { ClubReady, outRoot } = require("./clubready");
 const { sessionDay } = require("./match");
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => {
@@ -16,7 +16,7 @@ const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) =>
 const BRAND = String(args.brand || "").toUpperCase();
 const [FROM, TO] = String(args.period || "").split(":");
 if (!BRAND || !FROM || !TO) {
-  console.error("usage: node pipeline/logoff-all.js --brand GRIP|ELEVATE --period YYYY-MM-DD:YYYY-MM-DD [--types regex] [--note tf] [--live]");
+  console.error("usage: node logoff-all.js --brand GRIP|ELEVATE --period YYYY-MM-DD:YYYY-MM-DD [--types regex] [--note tf] [--live]");
   process.exit(2);
 }
 const TYPES = new RegExp(args.types || "^personal training", "i");
@@ -24,7 +24,8 @@ const NOTE = args.note || "tf";
 const LIVE = args.live === true;
 
 (async () => {
-  const out = path.join(__dirname, "out", `${BRAND}-logoff-${FROM}_${TO}.json`);
+  fs.mkdirSync(outRoot(args), { recursive: true });
+  const out = path.join(outRoot(args), `${BRAND}-logoff-${FROM}_${TO}.json`);
   fs.mkdirSync(path.dirname(out), { recursive: true });
   const cr = await new ClubReady(BRAND).login();
   const done = [];

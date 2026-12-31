@@ -1,7 +1,9 @@
 // ClubReady client for the exception-log pipeline. Logs in with a brand's corporate login, then talks
 // to the same endpoints the ClubReady web pages use. Reading is always safe; the only writes are
-// logBooking() (marks one past booking Show or No Show with a note), which run.js calls only with --live.
+// logBooking() / relogBooking() (mark one past booking Show or No Show with a note), which the scripts call only
+// with --live.
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const { chromium } = require("playwright");
 
@@ -9,7 +11,20 @@ const LOGIN_URL = "https://grippt.clubready.com/";
 const APP = "https://app.clubready.com";
 const NOISE = /userpilot|msecnd|livechatinc|logrocket|chartbeat|googletag|google-analytics|fonts\.g/;
 
-function loadEnv(file = path.join(__dirname, ".env")) {
+// Logins are read from the first of these that exists: $CLUBREADY_ENV, pipeline/.env in this repository,
+// then ~/.usapt/clubready.env, the same file the USAPT ClubReady plugin uses.
+const HOME_ENV = path.join(os.homedir(), ".usapt", "clubready.env");
+function envFile() {
+  return [process.env.CLUBREADY_ENV, path.join(__dirname, "..", "..", "pipeline", ".env"), HOME_ENV]
+    .find((f) => f && fs.existsSync(f)) || HOME_ENV;
+}
+
+/** Where results go: --out, $EXCEPTION_LOG_OUT, or ./exception-logs in the folder the script is run from. */
+function outRoot(args = {}) {
+  return path.resolve(typeof args.out === "string" ? args.out : process.env.EXCEPTION_LOG_OUT || "exception-logs");
+}
+
+function loadEnv(file = envFile()) {
   const env = {};
   if (!fs.existsSync(file)) return env;
   for (const line of fs.readFileSync(file, "utf8").split(/\r?\n/)) {
@@ -32,7 +47,7 @@ class ClubReady {
   async login() {
     const env = { ...loadEnv(), ...process.env };
     const user = env[`${this.brand}_USER`], pw = env[`${this.brand}_PASSWORD`];
-    if (!user || !pw) throw new Error(`Missing ${this.brand}_USER / ${this.brand}_PASSWORD in pipeline/.env`);
+    if (!user || !pw) throw new Error(`Missing ${this.brand}_USER / ${this.brand}_PASSWORD in ${envFile()}`);
     this.creds = { user, pw };
     this.browser = this.browser || await chromium.launch();
     if (this.ctx) await this.ctx.close();
@@ -70,6 +85,31 @@ class ClubReady {
     }, [url, body]);
     if (res.status >= 400) throw new Error(`${body == null ? "GET" : "POST"} ${url}: HTTP ${res.status}`);
     return res.text;
+  }
+
+  /** Everyone on the brand's staff list (the corporate Staff Lookup's "export all"):
+   *  [{userId, first, last, location, type, terminated}]. ClubReady marks people who've left with an Employee Type
+   *  like "Terminated Employee" or "Terminated Staff". Call it before opening a club: it's a corporate page. */
+  async staff() {
+    if (this.store != null) await this.login();
+    const b64 = await this.page.evaluate(async (u) => {
+      const r = await fetch(u, { credentials: "include" });
+      const buf = new Uint8Array(await r.arrayBuffer());
+      let s = "";
+      for (let i = 0; i < buf.length; i += 32768) s += String.fromCharCode.apply(null, buf.subarray(i, i + 32768));
+      return btoa(s);
+    }, `${APP}/chain/excel_employeelist.asp?divisionId=&districtId=&searchText=&userType=&adminTypeId=&storeId=&otherFilters=&strictUserType=&recordCount=100000`);
+    const XLSX = require("xlsx");
+    const wb = XLSX.read(Buffer.from(b64, "base64"), { type: "buffer" });
+    const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: "" });
+    const head = rows.findIndex((r) => r.map((c) => String(c).trim()).includes("FirstName"));
+    if (head < 0) throw new Error("ClubReady's staff list export wasn't in the expected layout");
+    const col = (name) => rows[head].map((c) => String(c).trim()).indexOf(name);
+    const [u, f, l, loc, t] = ["UserID", "FirstName", "LastName", "Location", "Employee Type"].map(col);
+    return rows.slice(head + 1).filter((r) => String(r[f]).trim() || String(r[l]).trim()).map((r) => ({
+      userId: String(r[u]).trim(), first: String(r[f]).trim(), last: String(r[l]).trim(),
+      location: String(r[loc]).trim(), type: String(r[t]).trim(), terminated: /terminated/i.test(String(r[t])),
+    }));
   }
 
   /** [{id, name, area}] for every club this login can open. */
@@ -233,4 +273,4 @@ function parsePayrollCsv(text) {
   return rows;
 }
 
-module.exports = { ClubReady, loadEnv, parsePayrollCsv };
+module.exports = { ClubReady, loadEnv, envFile, outRoot, parsePayrollCsv, HOME_ENV };

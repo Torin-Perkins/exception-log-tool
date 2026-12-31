@@ -1,13 +1,13 @@
 #!/usr/bin/env node
-// Exception-log pipeline for one brand and pay period. See pipeline/README.md.
+// Exception-log pipeline for one brand and pay period. See PIPELINE.md.
 //
-//   node pipeline/run.js --brand Elevate --sheet sheet.json [--period 2026-11-16:2026-11-30] [--live]
+//   node run.js --brand Elevate --sheet sheet.json [--period 2026-11-16:2026-11-30] [--out folder] [--live]
 //
 // Without --live nothing in ClubReady changes: it writes the plan (what it would log) to the out folder.
 const fs = require("fs");
 const path = require("path");
-const { ClubReady } = require("./clubready");
-const { CODES, matchException, readSheet, sessionDay, norm, nameScore } = require("./match");
+const { ClubReady, outRoot } = require("./clubready");
+const { CODES, matchException, readSheet, sessionDay, norm, nameScore, terminatedCheck } = require("./match");
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => {
   if (a.startsWith("--")) acc.push([a.slice(2), all[i + 1] && !all[i + 1].startsWith("--") ? all[i + 1] : true]);
@@ -16,7 +16,7 @@ const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) =>
 const LIVE = args.live === true;
 const BRAND = { grip: "GRIP", elevate: "Elevate", lighthouse: "Lighthouse" }[String(args.brand || "").toLowerCase()];
 if (!BRAND || !args.sheet) {
-  console.error("usage: node pipeline/run.js --brand GRIP|Elevate --sheet <sheet.json> [--period YYYY-MM-DD:YYYY-MM-DD] [--live]");
+  console.error("usage: node run.js --brand GRIP|Elevate --sheet <sheet.json> [--period YYYY-MM-DD:YYYY-MM-DD] [--live]");
   process.exit(2);
 }
 const TYPES = new RegExp(args.types || "^personal training", "i"); // what counts as an unlogged session to chase
@@ -38,7 +38,7 @@ function defaultPeriod(today = new Date()) {
 const [FROM, TO] = args.period ? String(args.period).split(":") : defaultPeriod();
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const PERIOD_NAME = `${MON[+FROM.slice(5, 7) - 1]} ${+FROM.slice(8)}-${+TO.slice(8)}`;
-const OUT = path.join(__dirname, "out", `${BRAND}-${FROM}_${TO}`);
+const OUT = path.join(outRoot(args), `${BRAND}-${FROM}_${TO}`);
 fs.mkdirSync(OUT, { recursive: true });
 const log = (...a) => { console.log(...a); fs.appendFileSync(path.join(OUT, "run.log"), a.join(" ") + "\n"); };
 
@@ -58,6 +58,8 @@ async function main() {
 
   const cr = await new ClubReady(BRAND).login();
   try {
+    // 0. Who has left: terminated staff don't get a text (their sessions are listed under "Needs a look").
+    const isTerminated = terminatedCheck(await cr.staff());
     // 1. Every unlogged booking in the period, across all clubs.
     const sessions = [];
     const gaps = [];
@@ -119,6 +121,7 @@ async function main() {
     const needs = gaps.length ? [`Unlogged bookings (any date) of staff no longer on the club's staff list couldn't be read at ${gaps.length} clubs (${gaps.join(", ")}); any in this pay period are in the payroll report mismatches above.`] : [];
     const texts = [];
     const loggedOff = [];
+    const terminated = [];
     const order = [...byTrainer.entries()].sort(([a], [b]) => shortClub(a.split("|")[1]).localeCompare(shortClub(b.split("|")[1])) || a.localeCompare(b));
     for (const [k, list] of order) {
       const [trainer, club] = k.split("|");
@@ -134,6 +137,11 @@ async function main() {
         }
         continue;
       }
+      if (isTerminated(trainer)) {
+        terminated.push(`${trainer} (${shortClub(club)}): terminated in ClubReady, so not texted. ${list.length} unlogged: ` +
+          list.map((s) => `${s.client} ${mmdd(s)} ${s.start}`).join("; "));
+        continue;
+      }
       texts.push({ trainer, club: shortClub(club), sessions: list });
     }
     for (const r of diff) {
@@ -143,7 +151,7 @@ async function main() {
     }
     fs.writeFileSync(path.join(OUT, "logged-off.json"), JSON.stringify(loggedOff, null, 1));
     const offTrainers = new Set(loggedOff.map((s) => s.trainer + s.club)).size;
-    log(`under ${LOGOFF_UNDER} sessions: ${offTrainers} trainers, ${loggedOff.length} sessions ${LIVE ? "logged off" : "to log off"} as completed (tf); ${texts.length} trainers get a text`);
+    log(`under ${LOGOFF_UNDER} sessions: ${offTrainers} trainers, ${loggedOff.length} sessions ${LIVE ? "logged off" : "to log off"} as completed (tf); ${texts.length} trainers get a text; ${terminated.length} terminated (not texted)`);
 
     // 5. The Unlogged Sessions doc (same layout the Unlogged Texts site reads).
     const day = new Date().toLocaleDateString("en-US", { month: "short", day: "numeric" });
@@ -151,6 +159,7 @@ async function main() {
       `# ${BRAND} Unlogged Sessions ${PERIOD_NAME}`, "",
       `One text message per trainer, ready to copy. Source: ClubReady Session Payroll ${FROM} to ${TO} (with unlogged sessions minus without) and each club's Log Sessions list. ` +
       `The ${offTrainers} trainers who had only 1 or 2 unlogged sessions were ${LIVE ? `logged off as completed (tf) on ${day}` : "to be logged off as completed (tf)"} and removed; ${texts.length} trainers remain below. ` +
+      (terminated.length ? `Trainers ClubReady lists as terminated aren't texted; their sessions are under "Needs a look". ` : "") +
       `Client names are as shown in ClubReady, so some long names are cut off. Only ${TYPES.source.replace(/[\^$]/g, "")} bookings are counted (Fit Start and comp sessions left out).`, "",
       ...texts.flatMap((t) => {
         const one = t.sessions.length === 1;
@@ -163,6 +172,7 @@ async function main() {
       }),
       "## Needs a look", "",
       ...results.filter((r) => r.status === "yellow").map((r) => `Exception log row ${r.row} (${r.trainer.trim()}, ${r.client.trim()}, ${r.date.trim()}, ${r.exception}): ${r.note}`).flatMap((l) => [l, ""]),
+      ...terminated.flatMap((l) => [l, ""]),
       ...needs.flatMap((l) => [l, ""]),
     ].join("\n");
     fs.writeFileSync(path.join(OUT, "unlogged-sessions-doc.md"), md);
@@ -170,7 +180,7 @@ async function main() {
       brand: BRAND, from: FROM, to: TO, periodName: PERIOD_NAME, live: LIVE,
       docTitle: `${BRAND} Unlogged Sessions ${PERIOD_NAME}`, diffTitle: `${BRAND} Payroll Differences ${PERIOD_NAME}`,
       green: results.filter((r) => r.status === "green").map((r) => r.row), yellow: results.filter((r) => r.status === "yellow").map((r) => r.row),
-      loggedOff: loggedOff.length, texts: texts.length, needsALook: needs.length,
+      loggedOff: loggedOff.length, texts: texts.length, terminated: terminated.length, needsALook: needs.length + terminated.length,
     }, null, 1));
     log(`wrote ${OUT}`);
   } finally {

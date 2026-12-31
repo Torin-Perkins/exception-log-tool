@@ -1,0 +1,9 @@
+{
+  "name": "usapt-exception-log",
+  "private": true,
+  "description": "Scripts for the USAPT exception-log Claude plugin.",
+  "dependencies": {
+    "playwright": "^1.49.0",
+    "xlsx": "0.18.5"
+  }
+}

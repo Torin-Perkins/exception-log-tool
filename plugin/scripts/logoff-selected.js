@@ -5,15 +5,16 @@
 // unless --overrides (JSON {bid: "tf"|"cd"|"ns"|"lc"}) gives another code, e.g. from an exception row.
 // A booking named in --overrides is logged with that code even if its trainer would otherwise get a text.
 //
-//   node pipeline/logoff-selected.js --brand GRIP --period 2026-12-01:2026-12-15 --under 10 [--clubs hillsboro]
+//   node logoff-selected.js --brand GRIP --period 2026-12-01:2026-12-15 --under 10 [--clubs hillsboro]
 //        [--overrides file.json] [--trainers regex] [--scan club-regex] [--tag name] [--sender Torin] [--live]
 // --trainers logs every booking of the matching trainers; --scan reads only the matching clubs; --tag names the output folder.
 //
-// Without --live it only lists what it would log. Results go to pipeline/out/<BRAND>-selected-<from>_<to>/.
+// Without --live it only lists what it would log. Results go to <out>/<BRAND>-selected-<from>_<to>/ (--out, or
+// ./exception-logs). Trainers ClubReady lists as terminated get no text: they're listed at the end of the doc.
 const fs = require("fs");
 const path = require("path");
-const { ClubReady } = require("./clubready");
-const { CODES, sessionDay } = require("./match");
+const { ClubReady, outRoot } = require("./clubready");
+const { CODES, sessionDay, terminatedCheck } = require("./match");
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => {
   if (a.startsWith("--")) acc.push([a.slice(2), all[i + 1] && !all[i + 1].startsWith("--") ? all[i + 1] : true]);
@@ -22,7 +23,7 @@ const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) =>
 const BRAND = String(args.brand || "").toUpperCase();
 const [FROM, TO] = String(args.period || "").split(":");
 if (!BRAND || !FROM || !TO) {
-  console.error("usage: node pipeline/logoff-selected.js --brand GRIP --period YYYY-MM-DD:YYYY-MM-DD --under 10 [--clubs regex] [--overrides file.json] [--live]");
+  console.error("usage: node logoff-selected.js --brand GRIP --period YYYY-MM-DD:YYYY-MM-DD --under 10 [--clubs regex] [--overrides file.json] [--live]");
   process.exit(2);
 }
 const UNDER = +(args.under || 3);
@@ -33,7 +34,7 @@ const SCAN = args.scan ? new RegExp(args.scan, "i") : null;
 const OVERRIDES = args.overrides ? JSON.parse(fs.readFileSync(args.overrides, "utf8")) : {};
 const SENDER = args.sender || "Torin";
 const LIVE = args.live === true;
-const OUT = path.join(__dirname, "out", `${BRAND}-selected-${FROM}_${TO}${args.tag ? `-${args.tag}` : ""}`);
+const OUT = path.join(outRoot(args), `${BRAND}-selected-${FROM}_${TO}${args.tag ? `-${args.tag}` : ""}`);
 fs.mkdirSync(OUT, { recursive: true });
 
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -47,6 +48,7 @@ const key = (n) => String(n).trim().toLowerCase().replace(/\s+/g, " ");
   const cr = await new ClubReady(BRAND).login();
   const sessions = [];
   try {
+    const isTerminated = terminatedCheck(await cr.staff());
     for (const club of (await cr.clubs()).filter((c) => !SCAN || SCAN.test(c.name))) {
       const list = await cr.unlogged(club);
       sessions.push(...list.filter((s) => { const d = sessionDay(s); return d >= FROM && d <= TO && TYPES.test(s.type); }));
@@ -72,7 +74,9 @@ const key = (n) => String(n).trim().toLowerCase().replace(/\s+/g, " ");
       if (!groups.has(k)) groups.set(k, []);
       groups.get(k).push(s);
     }
-    const trainers = new Set(rest.map((s) => key(s.trainer)));
+    const gone = rest.filter((s) => isTerminated(s.trainer));
+    for (const [k, list] of [...groups]) if (isTerminated(list[0].trainer)) groups.delete(k);
+    const trainers = new Set(rest.filter((s) => !gone.includes(s)).map((s) => key(s.trainer)));
     const loggedTrainers = new Set(toLog.map((s) => key(s.trainer)));
     let md = `# ${BRAND === "GRIP" ? "GRIP" : BRAND.charAt(0) + BRAND.slice(1).toLowerCase()} Unlogged Sessions ${PERIOD_NAME}\n\n`;
     md += `One text message per trainer, ready to copy. Source: each club's Log Sessions list, personal training bookings ${FROM} to ${TO}. `;
@@ -84,9 +88,19 @@ const key = (n) => String(n).trim().toLowerCase().replace(/\s+/g, " ");
       for (const s of list) md += `${s.client} on ${mmdd(s)} at ${s.start}\n\n`;
       md += `Did ${one ? "this client show up for this session" : "these clients show up for these sessions"}? Thank you!\n`;
     }
+    if (gone.length) {
+      const byGone = new Map();
+      for (const s of gone) {
+        const k = `${s.trainer} (${shortClub(s.club)})`;
+        if (!byGone.has(k)) byGone.set(k, []);
+        byGone.get(k).push(s);
+      }
+      md += `\n## Needs a look\n\n`;
+      for (const [k, list] of byGone) md += `${k}: terminated in ClubReady, so not texted. ${list.length} unlogged: ${list.map((s) => `${s.client} ${mmdd(s)} ${s.start}`).join("; ")}\n\n`;
+    }
     fs.writeFileSync(path.join(OUT, "unlogged-sessions-doc.md"), md);
     const failed = done.filter((d) => !d.ok);
-    console.log(`${BRAND} ${FROM} to ${TO}: ${sessions.length} unlogged PT bookings; ${done.length - failed.length} of ${done.length} ${LIVE ? "logged" : "would be logged"} (${loggedTrainers.size} trainers); texts for ${trainers.size} trainers (${rest.length} sessions)`);
+    console.log(`${BRAND} ${FROM} to ${TO}: ${sessions.length} unlogged PT bookings; ${done.length - failed.length} of ${done.length} ${LIVE ? "logged" : "would be logged"} (${loggedTrainers.size} trainers); texts for ${trainers.size} trainers (${rest.length - gone.length} sessions); ${new Set(gone.map((s) => key(s.trainer))).size} terminated trainers not texted (${gone.length} sessions)`);
     for (const d of failed) console.log(`NOT LOGGED: ${shortClub(d.club)} ${d.client} ${d.date} ${d.start} with ${d.trainer}: ${d.reason}`);
   } finally {
     await cr.close();

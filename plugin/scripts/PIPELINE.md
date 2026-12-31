@@ -22,22 +22,28 @@ Works one brand's exception log (the "<Brand> PT exception log (Responses)" shee
    completed (Show, `tf`). Fit Start and comp sessions are left alone.
 4. **Texts for the rest.** Everyone with 3 or more gets a section in `unlogged-sessions-doc.md`, in the same layout
    the Unlogged Texts site reads (`<Brand> Unlogged Sessions <period>`), with a "Needs a look" list at the end.
+   Trainers ClubReady's staff list shows as terminated (Employee Type "Terminated Employee" / "Terminated Staff",
+   and no current record under the same name) get no text: their sessions go under "Needs a look" instead.
 
 ## Run
 
 ```bash
-cp pipeline/.env.example pipeline/.env   # then fill in the logins
-node pipeline/run.js --brand Elevate --sheet sheet.json            # dry run: changes nothing in ClubReady
-node pipeline/run.js --brand Elevate --sheet sheet.json --live     # logs the bookings
+node run.js --brand Elevate --sheet sheet.json            # dry run: changes nothing in ClubReady
+node run.js --brand Elevate --sheet sheet.json --live     # logs the bookings
+node logoff-selected.js --brand GRIP --period 2026-12-01:2026-12-15 --under 10 [--clubs hillsboro] [--trainers name] [--live]
 ```
+
+Logins come from the first of `$CLUBREADY_ENV`, `pipeline/.env` in the repository, or `~/.usapt/clubready.env`
+(the USAPT ClubReady plugin's file; `clubready.env.example` shows the layout). Never commit one.
 
 - `--sheet` is the Master tab's values from row 1 as JSON: `{"firstRow": 1, "values": [[...], ...], "doneRows": [rows already green]}`.
 - `--period 2026-11-16:2026-11-30` picks the pay period. By default it's the current one, or the one before it
   during the first 5 days of a period (while it's being closed out).
-- Output goes to `pipeline/out/<Brand>-<from>_<to>/` (never committed): `sheet-results.json` (row colors),
+- Output goes to `<out>/<Brand>-<from>_<to>/`, where `<out>` is `--out`, `$EXCEPTION_LOG_OUT` or `./exception-logs`
+  in the folder you run from (never committed): `sheet-results.json` (row colors),
   `payroll-differences.csv`, `logged-off.json`, `unlogged-sessions-doc.md`, `run.log`.
 
-Needs Node with Playwright (Chromium). ClubReady is reached at `grippt.clubready.com` (login), `app.clubready.com`
+Needs Node with the libraries in `../package.json` (Playwright with Chromium, and `xlsx` for the staff list). ClubReady is reached at `grippt.clubready.com` (login), `app.clubready.com`
 and `reports.clubready.com`.
 
 ## Limits

@@ -4,3 +4,7 @@ __pycache__/
 .env
 pipeline/.env
 pipeline/out/
+exception-logs/
+node_modules/
+plugin/dist/
+plugin/package-lock.json

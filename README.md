@@ -27,6 +27,14 @@ A trainer is matched by full name (or first + last name), preferring current sta
 two different people match equally, no number is used rather than a guess. Upload a new staff list to
 the folder to pick up new numbers.
 
+## Exception-log plugin
+
+`plugin/` is a Claude plugin, **usapt-exception-log**. It works the exception logs in ClubReady and writes the
+`<Brand> Unlogged Sessions <period>` docs this page reads. See [plugin/README.md](plugin/README.md).
+
+Trainers ClubReady's staff lists show as terminated are left out: the plugin doesn't write them a text, and this
+page drops any that are in an older doc (they're listed under "Needs a look").
+
 ## Files
 
 | File | What it is |

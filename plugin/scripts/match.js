@@ -147,4 +147,24 @@ function readSheet(values, { firstRow = 1, done = new Set() } = {}) {
   return out;
 }
 
-module.exports = { CODES, exceptionCode, nameScore, parseDate, parseTime, matchException, readSheet, sessionDay, ymd, norm };
+/** (staff list from ClubReady.staff()) -> (trainer name) => true when the trainer has left: their closest matches on
+ *  the staff list (exact name first, else first + last name) are all terminated. Someone with no match, or with any
+ *  current record (terminated at one club but on staff at another), is not. */
+function terminatedCheck(staff) {
+  const cache = new Map();
+  return (name) => {
+    if (!cache.has(name)) {
+      let best = 0, hits = [];
+      for (const s of staff) {
+        const sc = nameScore(name, `${s.first} ${s.last}`);
+        if (sc < 0.9) continue;
+        if (sc > best) { best = sc; hits = []; }
+        if (sc === best) hits.push(s);
+      }
+      cache.set(name, hits.length > 0 && hits.every((s) => s.terminated));
+    }
+    return cache.get(name);
+  };
+}
+
+module.exports = { CODES, terminatedCheck, exceptionCode, nameScore, parseDate, parseTime, matchException, readSheet, sessionDay, ymd, norm };
