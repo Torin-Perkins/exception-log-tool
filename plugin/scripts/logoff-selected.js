@@ -62,7 +62,7 @@ const key = (n) => String(n).trim().toLowerCase().replace(/\s+/g, " ");
     const done = [];
     for (const s of toLog) {
       const code = OVERRIDES[s.bid] || "tf";
-      const r = LIVE ? await cr.logBooking(s, CODES[code].status, code) : { ok: true, reason: "dry run" };
+      const r = LIVE ? await cr.logBooking(s, CODES[code].status, code).catch((e) => ({ ok: false, reason: `ClubReady refused it (${String(e.message).split("\n")[0]})` })) : { ok: true, reason: "dry run" };
       done.push({ ...s, code, ok: r.ok, reason: r.reason });
       fs.writeFileSync(path.join(OUT, "logged-off.json"), JSON.stringify(done, null, 1));
     }

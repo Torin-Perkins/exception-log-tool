@@ -83,7 +83,8 @@ async function main() {
       const { status } = CODES[ex.code];
       const what = `${m.session.client} ${m.session.date} ${m.session.start} with ${m.session.trainer} at ${shortClub(m.session.club)} -> ${status === 5 ? "Show" : "No Show"} "${ex.code}"`;
       if (!LIVE) { results.push({ ...base, status: "green", note: `would log ${what}`, bid: m.session.bid }); continue; }
-      const r = await cr.logBooking(m.session, status, ex.code);
+      // One booking ClubReady won't open (it answered 401 even after a fresh login) shouldn't stop the run.
+      const r = await cr.logBooking(m.session, status, ex.code).catch((e) => ({ ok: false, reason: `ClubReady refused it (${String(e.message).split("\n")[0]})` }));
       results.push({ ...base, status: r.ok ? "green" : "yellow", note: r.ok ? `logged ${what}` : `${what}: ${r.reason}`, bid: m.session.bid });
     }
     const handled = new Set(results.filter((r) => r.status === "green").map((r) => r.bid));
@@ -131,7 +132,7 @@ async function main() {
       if (listCount(trainer) < LOGOFF_UNDER && (!rep || rep.unlogged < LOGOFF_UNDER)) { // counted across all their clubs
         for (const s of list) {
           if (!LIVE) { loggedOff.push({ ...s, result: "would log Show \"tf\"" }); continue; }
-          const r = await cr.logBooking(s, 5, "tf");
+          const r = await cr.logBooking(s, 5, "tf").catch((e) => ({ ok: false, reason: `ClubReady refused it (${String(e.message).split("\n")[0]})` }));
           loggedOff.push({ ...s, result: r.ok ? "logged Show \"tf\"" : `not logged: ${r.reason}` });
           if (!r.ok) needs.push(`${trainer} (${shortClub(club)}): ${s.client} ${mmdd(s)} ${s.start} couldn't be logged off: ${r.reason}`);
         }

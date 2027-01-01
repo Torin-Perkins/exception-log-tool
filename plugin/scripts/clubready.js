@@ -68,11 +68,25 @@ class ClubReady {
 
   // Requests go through the logged-in page (same origin, same cookies, same network path as a person's browser).
   async get(url) {
-    return this.fetch(url, null);
+    return this.again(() => this.fetch(url, null));
   }
 
   async post(url, form) {
-    return this.fetch(url, new URLSearchParams(form).toString());
+    return this.again(() => this.fetch(url, new URLSearchParams(form).toString()));
+  }
+
+  /** ClubReady ends a login after a while (a big brand's run outlasts it) and then answers 401. Log in again,
+   *  reopen the club we were in, and try once more. A 401 means the request did nothing, so a retry is safe. */
+  async again(request) {
+    try {
+      return await request();
+    } catch (e) {
+      if (!/HTTP 401/.test(String(e.message))) throw e;
+      const store = this.store;
+      await this.login();
+      if (store != null) await this.openClub(store);
+      return request();
+    }
   }
 
   async fetch(url, body, frame = this.page) {
@@ -165,13 +179,23 @@ class ClubReady {
     const dlg = await this.get(`/common/scheduling/ajax_logthebooking.asp?bid=${session.bid}`);
     if (!/has not yet been logged/i.test(dlg)) return { ok: false, reason: "already logged" };
     const subject = (dlg.match(/id="subject"[\s\S]*?value="([^"]*)"/) || [])[1] || `Booking #${session.bid} Note`;
-    const res = await this.post("/common/scheduling/ajax_dologbooking.asp", {
-      newstatus: String(status), thenote: note, classify: "2", subject, bid: String(session.bid),
-      makeinv: "1", invoiceprice: "", gopos: "0", r: String(Math.floor(Math.random() * 999999)),
-    });
-    const check = await this.get(`/common/scheduling/ajax_logthebooking.asp?bid=${session.bid}`);
-    const ok = !/has not yet been logged/i.test(check);
-    return { ok, reason: ok ? "" : `ClubReady did not log it: ${decode(res).slice(0, 200)}` };
+    // ClubReady sometimes answers a save with a server error. Check the booking after each try (the save can
+    // go through anyway), wait and try once more, and report it as not logged rather than stopping the run.
+    let res = "";
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        res = await this.post("/common/scheduling/ajax_dologbooking.asp", {
+          newstatus: String(status), thenote: note, classify: "2", subject, bid: String(session.bid),
+          makeinv: "1", invoiceprice: "", gopos: "0", r: String(Math.floor(Math.random() * 999999)),
+        });
+      } catch (e) {
+        res = String(e.message || e);
+      }
+      const check = await this.get(`/common/scheduling/ajax_logthebooking.asp?bid=${session.bid}`);
+      if (!/has not yet been logged/i.test(check)) return { ok: true, reason: "" };
+      if (attempt === 1) await new Promise((r) => setTimeout(r, 5000));
+    }
+    return { ok: false, reason: `ClubReady did not log it: ${decode(res).slice(0, 200)}` };
   }
 
   /** Changes the status of a booking that is already logged (ClubReady lets staff change it later) and
